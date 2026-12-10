@@ -1,0 +1,137 @@
+# agent-command-guard policy. Keep it under version control next to the project.
+# Actions: "allow", "ask" (needs a human) or "deny". The most severe finding wins.
+schema_version = 1
+mode = "enforce"   # "enforce" blocks; "audit" only records (JSON Lines) and always allows
+log_file = ""      # empty: no log in enforce mode; audit mode defaults to command-guard-audit.jsonl
+
+# Simple aliases resolved before the rules run (aliases defined inline with `alias` also work).
+[aliases]
+rmrf = "rm -rf"
+gpf = "git push --force"
+
+# SQL command line clients: options whose value is SQL to be checked by sql_rules.
+[sql_clients]
+psql = ["-c", "--command"]
+mysql = ["-e", "--execute"]
+
+# ---------------------------------------------------------------- shell
+
+[[shell_rules]]
+id = "rm-outside-project"
+kind = "rm_outside_project"
+action = "deny"
+reason = "rm recursivo fora da pasta do projeto"
+recursive_flags = ["-r", "-R", "--recursive"]
+unknown_action = "ask"            # target depends on a variable or substitution
+inside_action = "ask"             # "*" at the project root or a protected folder
+protected_inside = [".git"]
+allowed_outside = ["/tmp/*"]
+
+[[shell_rules]]
+id = "git-push-force-protected"
+kind = "git_push_force"
+action = "deny"
+reason = "push forçado ou remoção de branch protegida"
+branches = ["main", "master"]
+force_flags = ["-f", "--force", "--force-with-lease", "--force-if-includes"]
+unknown_action = "ask"            # forced push without an explicit branch
+
+[[shell_rules]]
+id = "git-reset-hard"
+action = "ask"
+reason = "git reset --hard descarta alterações locais sem volta"
+program = "git"
+subcommand = "reset"
+flags_any = ["--hard"]
+
+[[shell_rules]]
+id = "git-clean-ignored"
+action = "deny"
+reason = "git clean -x apaga arquivos ignorados, como .env e dados locais"
+program = "git"
+subcommand = "clean"
+flags_all = ["-f|--force", "-x|-X"]
+
+[[shell_rules]]
+id = "git-clean-force"
+action = "ask"
+reason = "git clean -f apaga arquivos não versionados"
+program = "git"
+subcommand = "clean"
+flags_all = ["-f|--force"]
+
+[[shell_rules]]
+id = "chmod-777-recursive"
+action = "deny"
+reason = "chmod recursivo deixa tudo gravável por qualquer usuário"
+program = "chmod"
+flags_any = ["-R|--recursive"]
+args_any = ["777", "0777", "a+rwx", "ugo+rwx", "a=rwx"]
+
+[[shell_rules]]
+id = "disk-format"
+action = "deny"
+reason = "formata ou sobrescreve um dispositivo"
+program = ["mkfs", "mkfs.*", "wipefs"]
+
+[[shell_rules]]
+id = "dd-to-device"
+action = "deny"
+reason = "dd gravando direto em dispositivo"
+program = "dd"
+args_any = ["of=/dev/*"]
+
+[[shell_rules]]
+id = "remote-script"
+kind = "remote_script"
+action = "deny"
+reason = "executa script baixado da rede sem revisão"
+downloaders = ["curl", "wget"]
+interpreters = ["sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "perl", "ruby", "node"]
+
+[[shell_rules]]
+id = "secret-read"
+kind = "secret_read"
+action = "deny"
+reason = "leitura de arquivo de segredo"
+readers = ["cat", "less", "more", "head", "tail", "bat", "nl", "tac", "strings", "xxd", "od",
+           "hexdump", "base64", "cp", "scp", "rsync", "curl", "wget", "nc", "grep", "rg",
+           "awk", "sed", "vi", "vim", "nano", "diff"]
+patterns = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa",
+            "id_ed25519", ".netrc", ".pgpass", "credentials", "credentials.json", "secrets.*"]
+allowed = [".env.example", ".env.sample", ".env.template", "*.pub"]
+
+# ---------------------------------------------------------------- sql
+
+[[sql_rules]]
+id = "sql-drop"
+action = "deny"
+reason = "DROP remove objeto do banco"
+statement = "DROP"
+
+[[sql_rules]]
+id = "sql-truncate"
+action = "deny"
+reason = "TRUNCATE apaga todas as linhas"
+statement = "TRUNCATE"
+
+[[sql_rules]]
+id = "sql-delete-without-where"
+action = "deny"
+reason = "DELETE sem WHERE efetivo apaga a tabela inteira"
+statement = "DELETE"
+requires_where = true
+
+[[sql_rules]]
+id = "sql-update-without-where"
+action = "deny"
+reason = "UPDATE sem WHERE efetivo altera a tabela inteira"
+statement = "UPDATE"
+requires_where = true
+
+[[sql_rules]]
+id = "sql-alter-drop"
+action = "ask"
+reason = "ALTER com DROP remove coluna ou restrição"
+statement = "ALTER"
+contains_any = ["DROP"]
